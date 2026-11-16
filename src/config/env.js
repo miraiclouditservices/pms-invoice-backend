@@ -12,5 +12,6 @@ module.exports = {
   JWT_ACCESS_EXPIRY: process.env.JWT_ACCESS_EXPIRY || '1d',
   JWT_REFRESH_EXPIRY: process.env.JWT_REFRESH_EXPIRY || '7d',
   CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:3000',
+  SERVER_URL: process.env.SERVER_URL || 'https://pms-invoice-backend.onrender.com',
   USE_MEMORY_DB_FALLBACK: process.env.USE_MEMORY_DB_FALLBACK === 'true' || true
 };

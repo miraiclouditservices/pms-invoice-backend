@@ -132,7 +132,7 @@ async function sendInvoiceIssuedEmail({ invoice, pdfBuffer }) {
     </div>
     <div style="background: #f1f5f9; padding: 20px 24px; font-size: 12px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0;">
       <p style="margin: 0 0 6px;">Questions? Contact <strong>${biz.email || 'billing support'}</strong> | ${biz.phone || ''}</p>
-      <p style="margin: 0;">© ${new Date().getFullYear()} ${biz.legalName || 'NexusPMS'}. All rights reserved.</p>
+      <p style="margin: 0;">© ${new Date().getFullYear()} ${biz.legalName || 'Mirai PMS'}. All rights reserved.</p>
     </div>
   </div>
 </body>

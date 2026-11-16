@@ -2,10 +2,10 @@ const crypto = require('crypto');
 const env = require('../config/env');
 
 // Master encryption key derived from environment or secure application fallback
-const ENCRYPTION_SECRET = process.env.CCTV_ENCRYPTION_SECRET || process.env.JWT_SECRET || 'NexusPMS-CCTV-Secure-Master-Key-2026';
+const ENCRYPTION_SECRET = process.env.CCTV_ENCRYPTION_SECRET || process.env.JWT_SECRET || 'Mirai-PMS-CCTV-Secure-Master-Key-2026';
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
-const KEY = crypto.scryptSync(ENCRYPTION_SECRET, 'nexus_cctv_salt', 32);
+const KEY = crypto.scryptSync(ENCRYPTION_SECRET, 'mirai_cctv_salt', 32);
 
 /**
  * Encrypt sensitive camera credentials (password, API keys, private tokens)

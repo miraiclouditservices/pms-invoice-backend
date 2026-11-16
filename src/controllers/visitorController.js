@@ -3,6 +3,7 @@ const Delivery = require('../models/Delivery');
 const EmergencyAccess = require('../models/EmergencyAccess');
 const Property = require('../models/Property');
 const Building = require('../models/Building');
+const Floor = require('../models/Floor');
 const Unit = require('../models/Unit');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
 const { emitToOrganisation } = require('../sockets/socketManager');
@@ -198,9 +199,64 @@ exports.createWalkInVisitor = async (req, res) => {
 
     const autoCheckIn = req.body.autoCheckIn !== false;
 
+    // Resolve property
+    let propertyId = (req.body.propertyId && req.body.propertyId.trim() !== '') ? req.body.propertyId : (req.currentPropertyId || req.user?.propertyId || null);
+    let propertyName = req.body.propertyName || '';
+    let propertyType = req.body.propertyType || 'RESIDENTIAL';
+
+    if (propertyId) {
+      const prop = await Property.findById(propertyId);
+      if (prop) {
+        propertyName = prop.name;
+        propertyType = prop.propertyType || propertyType;
+      }
+    } else if (orgId) {
+      const defaultProp = await Property.findOne({ organisationId: orgId, isDeleted: false });
+      if (defaultProp) {
+        propertyId = defaultProp._id;
+        propertyName = defaultProp.name;
+        propertyType = defaultProp.propertyType || propertyType;
+      }
+    }
+
+    // Resolve building
+    let buildingId = (req.body.buildingId && req.body.buildingId.trim() !== '') ? req.body.buildingId : null;
+    let buildingName = req.body.buildingName || '';
+    if (buildingId) {
+      const bldg = await Building.findById(buildingId);
+      if (bldg) buildingName = bldg.name;
+    }
+
+    // Resolve floor
+    let floorId = (req.body.floorId && req.body.floorId.trim() !== '') ? req.body.floorId : null;
+    let floorName = req.body.floorName || '';
+    if (floorId) {
+      const flr = await Floor.findById(floorId);
+      if (flr) floorName = flr.floorName || `Floor ${flr.floorNumber}`;
+    }
+
+    // Resolve unit
+    let unitId = (req.body.unitId && req.body.unitId.trim() !== '') ? req.body.unitId : null;
+    let unitNumber = req.body.unitNumber || '';
+    if (unitId && !unitNumber) {
+      const u = await Unit.findById(unitId);
+      if (u) unitNumber = u.unitNumber;
+    }
+
     const visitor = await Visitor.create({
       ...req.body,
       organisationId: orgId,
+      propertyId,
+      propertyName,
+      propertyType,
+      buildingId,
+      buildingName,
+      floorId,
+      floorName,
+      unitId,
+      unitNumber,
+      companyId: (req.body.companyId && req.body.companyId.trim() !== '') ? req.body.companyId : null,
+      hostUserId: (req.body.hostUserId && req.body.hostUserId.trim() !== '') ? req.body.hostUserId : null,
       passCode,
       qrCodeUrl,
       hostApprovalStatus: req.body.hostApprovalStatus || 'APPROVED',
@@ -220,6 +276,7 @@ exports.createWalkInVisitor = async (req, res) => {
 
     return sendSuccess(res, 'Walk-in visitor registered', visitor, null, 201);
   } catch (error) {
+    logger.error('createWalkInVisitor error: %o', error);
     return sendError(res, error.message, 500);
   }
 };

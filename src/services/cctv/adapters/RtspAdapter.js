@@ -17,7 +17,7 @@ class RtspAdapter extends BaseCameraAdapter {
       socket.setTimeout(3000);
 
       socket.connect(this.rtspPort, this.ip, () => {
-        const req = `OPTIONS rtsp://${this.ip}:${this.rtspPort}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: NexusPMS-CCTV-Probe/1.0\r\n\r\n`;
+        const req = `OPTIONS rtsp://${this.ip}:${this.rtspPort}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Mirai-PMS-CCTV-Probe/1.0\r\n\r\n`;
         socket.write(req);
       });
 

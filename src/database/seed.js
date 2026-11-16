@@ -158,7 +158,7 @@ const runFullSeed = async () => {
     currency: 'INR',
     currencySymbol: '₹',
     branding: {
-      systemTitle: 'NexusPMS Enterprise Multi-Tenant Platform',
+      systemTitle: 'Mirai PMS Enterprise Multi-Tenant Platform',
       primaryColor: '#2563EB'
     }
   });
@@ -2143,15 +2143,20 @@ const runFullSeed = async () => {
     }
   ]);
 
+  // 4. Ensure Mirai Cloud IT Solutions organisation, MiraiCloudItServices property and speed data
+  const { ensureMiraiCloudData } = require('./ensureMiraiCloudData');
+  await ensureMiraiCloudData();
+
   logger.info('===========================================================');
   logger.info(' SPEED DATABASE SEED COMPLETED SUCCESSFULLY!');
   logger.info(' Pre-seeded Accounts (Password for all accounts: Password@123):');
-  logger.info(' 1. Super Admin (Platform Owner):    superadmin@pms.com');
-  logger.info(' 2. Royal Palms (Residential Owner): admin@royalpalms.com');
-  logger.info(' 3. Royal Palms (Resident):          resident@royalpalms.com');
-  logger.info(' 4. Royal Palms (Security Guard):    security@royalpalms.com');
-  logger.info(' 5. Apex Horizon (Commercial Owner): tech@apextech.com');
-  logger.info(' 6. Nexus Cloud (Commercial Tenant): tenant@nexuscloud.com');
+  logger.info(' 1. Mirai Cloud IT Solutions:        admin@miraiclouditservices.com');
+  logger.info('    (Property: MiraiCloudItServices)');
+  logger.info(' 2. Super Admin (Platform Owner):    superadmin@pms.com');
+  logger.info(' 3. Royal Palms (Residential Owner): admin@royalpalms.com');
+  logger.info(' 4. Royal Palms (Resident):          resident@royalpalms.com');
+  logger.info(' 5. Royal Palms (Security Guard):    security@royalpalms.com');
+  logger.info(' 6. Apex Horizon (Commercial Owner): tech@apextech.com');
   logger.info(' 7. InnoSpace (Coworking Owner):     cowork@innospace.com');
   logger.info(' 8. InnoSpace (Coworking Member):    member@innospace.com');
   logger.info('===========================================================');

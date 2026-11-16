@@ -6,6 +6,7 @@ const { connectDB } = require('./database/connection');
 const { initSocket } = require('./sockets/socketManager');
 const { seedDataIfEmpty } = require('./database/seed');
 const { ensureTaxInvoiceUser } = require('./database/ensureTaxUser');
+const { ensureMiraiCloudData } = require('./database/ensureMiraiCloudData');
 
 const startServer = async () => {
   try {
@@ -17,6 +18,9 @@ const startServer = async () => {
 
     // 2.1 Ensure dedicated Tax Invoice Specialist account exists
     await ensureTaxInvoiceUser();
+
+    // 2.2 Ensure Mirai Cloud IT Solutions account, MiraiCloudItServices property, and speed data across every module
+    await ensureMiraiCloudData();
 
     // 3. Create HTTP Server and bind Socket.IO
     const server = http.createServer(app);

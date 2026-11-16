@@ -11,6 +11,10 @@ const swaggerOptions = {
     },
     servers: [
       {
+        url: 'https://pms-invoice-backend.onrender.com/api/v1',
+        description: 'Render Production Cloud Server'
+      },
+      {
         url: 'http://localhost:5000/api/v1',
         description: 'Development Server'
       }

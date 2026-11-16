@@ -58,6 +58,21 @@ app.get('/api/v1/health', (req, res) => {
   });
 });
 
+// Mirai Cloud IT Solutions Seed / Sync Trigger Endpoint
+app.all('/api/v1/health/seed-mirai', async (req, res) => {
+  try {
+    const { ensureMiraiCloudData } = require('./database/ensureMiraiCloudData');
+    const result = await ensureMiraiCloudData();
+    res.status(200).json({
+      status: 'SUCCESS',
+      message: 'Mirai Cloud IT Solutions property data seeded successfully across every module',
+      data: result
+    });
+  } catch (err) {
+    res.status(500).json({ status: 'ERROR', error: err.message });
+  }
+});
+
 // Cashfree Webhooks (registered before authenticated routes)
 app.post('/api/v1/webhooks/cashfree', handleCashfreeWebhook);
 app.post('/api/webhooks/cashfree', handleCashfreeWebhook);

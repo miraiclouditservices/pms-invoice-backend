@@ -157,24 +157,160 @@ const getOrganisationById = async (req, res) => {
 
 const createOrganisation = async (req, res) => {
   try {
-    const existing = await Organisation.findOne({ code: req.body.code.toUpperCase() });
+    const orgCode = (req.body.code || '').toUpperCase().trim();
+    if (!orgCode) {
+      return sendError(res, 'Organisation code is required', 400, 'CODE_REQUIRED');
+    }
+
+    const existing = await Organisation.findOne({ code: orgCode });
     if (existing) {
       return sendError(res, 'Organisation with this code already exists', 400, 'CODE_EXISTS');
     }
 
+    const adminEmail = (req.body.adminEmail || req.body.contactEmail || '').toLowerCase().trim();
+    if (!adminEmail) {
+      return sendError(res, 'Contact / Administrator email is required', 400, 'EMAIL_REQUIRED');
+    }
+
+    // Check if user already exists
+    const existingUser = await User.findOne({ email: adminEmail });
+    if (existingUser && existingUser.organisationId) {
+      return sendError(res, `A user with email ${adminEmail} is already registered to another organisation`, 400, 'USER_EXISTS');
+    }
+
+    // Sanitize plan ID to avoid Mongoose CastError on empty string
+    const planId = req.body.subscriptionPlanId && req.body.subscriptionPlanId !== '' && req.body.subscriptionPlanId !== 'null'
+      ? req.body.subscriptionPlanId
+      : null;
+
+    // 1. Create Organisation
     const org = await Organisation.create({
-      ...req.body,
+      name: (req.body.name || '').trim(),
+      code: orgCode,
+      type: req.body.type || 'RESIDENTIAL',
+      primaryContactName: (req.body.primaryContactName || req.body.name || 'Admin').trim(),
+      contactEmail: adminEmail,
+      contactPhone: (req.body.contactPhone || '').trim(),
+      address: req.body.address || '',
+      city: req.body.city || '',
+      state: req.body.state || '',
+      country: req.body.country || 'India',
+      pincode: req.body.pincode || '',
+      subscriptionPlanId: planId,
+      maxProperties: req.body.maxProperties ? Number(req.body.maxProperties) : 5,
+      maxUsers: req.body.maxUsers ? Number(req.body.maxUsers) : 100,
+      status: req.body.status || 'ACTIVE',
       createdBy: req.user ? req.user._id : null
     });
+
+    // 2. Create / Link Organisation Owner Admin User with proper password
+    const passwordToSet = req.body.adminPassword || req.body.password || 'Admin@123';
+    const contactName = (req.body.primaryContactName || req.body.name || 'Admin').trim();
+    const nameParts = contactName.split(' ');
+    const firstName = nameParts[0] || 'Admin';
+    const lastName = nameParts.slice(1).join(' ') || 'User';
+
+    let adminUser = existingUser;
+    if (adminUser) {
+      adminUser.organisationId = org._id;
+      adminUser.primaryRole = 'ORGANISATION_OWNER';
+      adminUser.status = 'ACTIVE';
+      adminUser.password = passwordToSet;
+      await adminUser.save();
+    } else {
+      adminUser = await User.create({
+        firstName,
+        lastName,
+        email: adminEmail,
+        mobile: (req.body.contactPhone || '').trim(),
+        password: passwordToSet,
+        organisationId: org._id,
+        primaryRole: 'ORGANISATION_OWNER',
+        status: 'ACTIVE',
+        isEmailVerified: true,
+        isMobileVerified: true,
+        createdBy: req.user ? req.user._id : null
+      });
+    }
+
+    // 3. Create default primary Property so the organisation is immediately functional upon login
+    const propName = `${org.name} Main Campus`;
+    const propCode = `${orgCode}-MAIN`;
+    let defaultProp = await Property.findOne({ organisationId: org._id, code: propCode });
+    if (!defaultProp) {
+      defaultProp = await Property.create({
+        organisationId: org._id,
+        name: propName,
+        code: propCode,
+        propertyType: org.type === 'COMMERCIAL' ? 'COMMERCIAL' : org.type === 'COWORKING' ? 'COWORKING' : 'RESIDENTIAL',
+        description: `Primary property campus for ${org.name}`,
+        address: org.address || org.city || 'Main Campus',
+        city: org.city || 'Hyderabad',
+        state: org.state || 'Telangana',
+        country: org.country || 'India',
+        pincode: org.pincode || '500081',
+        propertyEmail: adminEmail,
+        propertyPhone: org.contactPhone || '',
+        emergencyContact: org.contactPhone || '',
+        managerName: contactName,
+        managerContact: org.contactPhone || '',
+        totalBuiltUpArea: 50000,
+        totalBuildings: 1,
+        totalFloors: 4,
+        operatingHours: '24/7',
+        createdBy: adminUser._id
+      });
+    }
+
+    // Link admin user's propertyId
+    adminUser.propertyId = defaultProp._id;
+    await adminUser.save();
+
+    // 4. Assign system role if Role collection has ORGANISATION_OWNER
+    try {
+      const Role = require('../models/Role');
+      const UserRoleAssignment = require('../models/UserRoleAssignment');
+      const orgRole = await Role.findOne({ roleCode: 'ORGANISATION_OWNER' });
+      if (orgRole) {
+        await UserRoleAssignment.create({
+          userId: adminUser._id,
+          roleId: orgRole._id,
+          organisationId: org._id,
+          propertyIds: [defaultProp._id],
+          status: 'ACTIVE',
+          assignedBy: req.user ? req.user._id : null
+        });
+      }
+    } catch (e) {
+      // non-fatal role assignment
+    }
 
     await logAudit(req, {
       action: 'CREATE',
       module: 'ORGANISATION',
       recordId: org._id,
-      newData: org.toObject()
+      newData: {
+        organisation: org.toObject(),
+        adminEmail: adminUser.email,
+        propertyId: defaultProp._id
+      }
     });
 
-    return sendSuccess(res, 'Organisation created successfully', org, null, 201);
+    return sendSuccess(res, 'Organisation and Admin account created successfully', {
+      organisation: org,
+      adminUser: {
+        _id: adminUser._id,
+        email: adminUser.email,
+        name: `${adminUser.firstName} ${adminUser.lastName}`,
+        primaryRole: adminUser.primaryRole,
+        defaultPassword: passwordToSet
+      },
+      defaultProperty: {
+        _id: defaultProp._id,
+        name: defaultProp.name,
+        code: defaultProp.code
+      }
+    }, null, 201);
   } catch (error) {
     return sendError(res, error.message, 500);
   }
@@ -188,7 +324,17 @@ const updateOrganisation = async (req, res) => {
     }
 
     const oldData = org.toObject();
-    Object.assign(org, req.body, { updatedBy: req.user ? req.user._id : null });
+    const updatePayload = { ...req.body };
+    if ('subscriptionPlanId' in updatePayload) {
+      if (!updatePayload.subscriptionPlanId || updatePayload.subscriptionPlanId === 'null') {
+        updatePayload.subscriptionPlanId = null;
+      }
+    }
+    if (updatePayload.code) {
+      updatePayload.code = updatePayload.code.toUpperCase().trim();
+    }
+
+    Object.assign(org, updatePayload, { updatedBy: req.user ? req.user._id : null });
     await org.save();
 
     await logAudit(req, {

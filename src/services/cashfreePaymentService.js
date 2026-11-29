@@ -8,7 +8,7 @@ const CASHFREE_API_VERSION = process.env.CASHFREE_API_VERSION || '2023-08-01';
 const CASHFREE_WEBHOOK_SECRET = process.env.CASHFREE_WEBHOOK_SECRET || process.env.CASHFREE_SECRET_KEY || '';
 
 const APP_BASE_URL = process.env.CLIENT_URL || process.env.APP_BASE_URL || 'http://localhost:3000';
-const API_BASE_URL = process.env.API_BASE_URL || process.env.SERVER_URL || 'https://pms-invoice-backend.onrender.com';
+const API_BASE_URL = process.env.API_BASE_URL || process.env.SERVER_URL || 'https://pms-invoice-backend-2e6w.onrender.com';
 
 const BASE_URL = CASHFREE_ENV === 'production'
   ? 'https://api.cashfree.com/pg'

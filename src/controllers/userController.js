@@ -1,8 +1,32 @@
 const User = require('../models/User');
+const Property = require('../models/Property');
+const Role = require('../models/Role');
 const UserRoleAssignment = require('../models/UserRoleAssignment');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
 const { logAudit } = require('../middlewares/auditMiddleware');
-const bcrypt = require('bcryptjs');
+const {
+  ROLE_DEFAULT_PERMISSIONS,
+  sanitizeModulePermissions,
+} = require('../config/modulePermissions');
+const {
+  SINGLE_PROPERTY_DEFAULT_ROLES,
+  normalizePropertyIdList,
+} = require('../utils/propertyScope');
+
+const VALID_PRIMARY_ROLES = [
+  'PLATFORM_OWNER',
+  'ORGANISATION_OWNER',
+  'PROPERTY_MANAGER',
+  'FINANCE_USER',
+  'SECURITY_GUARD',
+  'MAINTENANCE_STAFF',
+  'RESIDENT',
+  'TENANT',
+  'COWORKING_MEMBER',
+  'VENDOR',
+  'VIEWER',
+  'TAX_INVOICE_USER',
+];
 
 const listUsers = async (req, res) => {
   try {
@@ -20,9 +44,22 @@ const listUsers = async (req, res) => {
       ];
     }
 
+    if (Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0) {
+      filter.$and = [
+        ...(filter.$and || []),
+        {
+          $or: [
+            { propertyId: { $in: req.allowedPropertyIds } },
+            { assignedPropertyIds: { $in: req.allowedPropertyIds } },
+          ],
+        },
+      ];
+    }
+
     const users = await User.find(filter)
       .populate('organisationId', 'name code')
-      .populate('propertyId', 'name code')
+      .populate('propertyId', 'name code propertyType')
+      .populate('assignedPropertyIds', 'name code propertyType')
       .sort({ createdAt: -1 });
 
     return sendSuccess(res, 'Users fetched', users);
@@ -33,34 +70,157 @@ const listUsers = async (req, res) => {
 
 const createUser = async (req, res) => {
   try {
-    const { firstName, lastName, email, mobile, password, primaryRole, organisationId, propertyId } = req.body;
-
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
-      return sendError(res, 'User with this email already exists', 400, 'USER_EXISTS');
-    }
-
-    const targetOrgId = req.currentOrganisationId || organisationId || req.user.organisationId;
-    const targetPropId = req.currentPropertyId || propertyId || req.user.propertyId;
-
-    const user = await User.create({
+    const {
       firstName,
       lastName,
       email,
       mobile,
+      password,
+      primaryRole,
+      organisationId,
+      propertyId,
+      assignedPropertyIds,
+      modulePermissions,
+    } = req.body;
+
+    if (!firstName || !lastName || !email) {
+      return sendError(res, 'First name, last name, and email are required', 400, 'VALIDATION_ERROR');
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing) {
+      return sendError(res, 'User with this email already exists', 400, 'USER_EXISTS');
+    }
+
+    const roleCode = String(primaryRole || 'VIEWER').toUpperCase().trim();
+    if (!VALID_PRIMARY_ROLES.includes(roleCode)) {
+      return sendError(res, `Invalid role "${roleCode}"`, 400, 'INVALID_ROLE');
+    }
+
+    // Prevent non-platform admins from creating Platform Owners
+    if (roleCode === 'PLATFORM_OWNER' && !req.user.isPlatformAdmin && req.user.primaryRole !== 'PLATFORM_OWNER') {
+      return sendError(res, 'Only Platform Owners can assign the Platform Owner role', 403, 'FORBIDDEN');
+    }
+
+    const targetOrgId = req.user.isPlatformAdmin
+      ? (organisationId || req.currentOrganisationId || req.user.organisationId)
+      : req.user.organisationId;
+
+    // Normalize and strictly validate single vs multi-property assignment
+    let requestedPropIds = normalizePropertyIdList(assignedPropertyIds, propertyId);
+
+    // Security guards default to strict single-property assignment
+    if (roleCode === 'SECURITY_GUARD' && requestedPropIds.length > 1) {
+      requestedPropIds = [requestedPropIds[0]];
+    }
+
+    if (SINGLE_PROPERTY_DEFAULT_ROLES.has(roleCode) && requestedPropIds.length === 0) {
+      return sendError(
+        res,
+        `Please assign a property for the ${roleCode.replace(/_/g, ' ')} account.`,
+        400,
+        'PROPERTY_REQUIRED'
+      );
+    }
+
+    let validPropIds = [];
+    if (requestedPropIds.length > 0) {
+      const propDocs = await Property.find({
+        _id: { $in: requestedPropIds },
+        isDeleted: false,
+        ...(targetOrgId ? { organisationId: targetOrgId } : {}),
+      }).select('_id');
+
+      if (propDocs.length !== requestedPropIds.length) {
+        return sendError(
+          res,
+          'One or more selected properties do not belong to this organisation',
+          400,
+          'INVALID_PROPERTY'
+        );
+      }
+      validPropIds = propDocs.map((p) => String(p._id));
+    }
+
+    // If caller is scoped to specific properties, enforce subset
+    if (Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0) {
+      if (validPropIds.length === 0) {
+        validPropIds = [req.allowedPropertyIds[0]];
+      } else {
+        const outsideScope = validPropIds.some((id) => !req.allowedPropertyIds.includes(id));
+        if (outsideScope) {
+          return sendError(
+            res,
+            'Access Denied: You cannot assign properties outside your authorised scope',
+            403,
+            'PROPERTY_SCOPE_DENIED'
+          );
+        }
+      }
+    }
+
+    const targetPropId = validPropIds.length > 0 ? validPropIds[0] : null;
+
+    // Validate & clamp module permissions to caller's own authority
+    let finalPermissions;
+    if (modulePermissions !== undefined) {
+      finalPermissions = sanitizeModulePermissions(modulePermissions, req.user);
+      if (!finalPermissions || finalPermissions.length === 0) {
+        return sendError(
+          res,
+          'Please select at least one permitted module action before creating the user',
+          400,
+          'PERMISSIONS_REQUIRED'
+        );
+      }
+    } else {
+      finalPermissions = sanitizeModulePermissions(ROLE_DEFAULT_PERMISSIONS[roleCode] || [], req.user) || [];
+    }
+
+    const user = await User.create({
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      email: normalizedEmail,
+      mobile: mobile ? mobile.trim() : '',
       password: password || 'Password@123',
-      primaryRole: primaryRole || 'VIEWER',
-      organisationId: targetOrgId,
+      primaryRole: roleCode,
+      organisationId: targetOrgId || null,
       propertyId: targetPropId,
+      assignedPropertyIds: validPropIds,
+      modulePermissions: finalPermissions,
       status: 'ACTIVE',
-      createdBy: req.user._id
+      createdBy: req.user._id,
     });
+
+    // Best-effort RoleAssignment sync for property-scoped RBAC queries
+    try {
+      const roleDoc = await Role.findOne({ roleCode, isDeleted: false });
+      if (roleDoc) {
+        await UserRoleAssignment.create({
+          userId: user._id,
+          roleId: roleDoc._id,
+          organisationId: targetOrgId || null,
+          propertyIds: validPropIds,
+          status: 'ACTIVE',
+          assignedBy: req.user._id,
+        });
+      }
+    } catch {
+      // non-fatal sync
+    }
 
     await logAudit(req, {
       action: 'CREATE',
       module: 'USER',
       recordId: user._id,
-      newData: { email, primaryRole }
+      newData: {
+        email: normalizedEmail,
+        primaryRole: roleCode,
+        propertyId: targetPropId,
+        assignedPropertyIds: validPropIds,
+        moduleCount: finalPermissions.length,
+      },
     });
 
     return sendSuccess(res, 'User created successfully', user, null, 201);
@@ -77,7 +237,15 @@ const updateUser = async (req, res) => {
     }
 
     const oldData = user.toObject();
-    Object.assign(user, req.body, { updatedBy: req.user._id });
+    const updateData = { ...req.body, updatedBy: req.user._id };
+    if (updateData.modulePermissions !== undefined) {
+      const sanitized = sanitizeModulePermissions(updateData.modulePermissions, req.user);
+      if (!sanitized || sanitized.length === 0) {
+        return sendError(res, 'Please select at least one permitted module action', 400, 'PERMISSIONS_REQUIRED');
+      }
+      updateData.modulePermissions = sanitized;
+    }
+    Object.assign(user, updateData);
     await user.save();
 
     await logAudit(req, {

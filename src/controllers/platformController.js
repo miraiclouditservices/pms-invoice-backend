@@ -233,40 +233,7 @@ const createOrganisation = async (req, res) => {
       });
     }
 
-    // 3. Create default primary Property so the organisation is immediately functional upon login
-    const propName = `${org.name} Main Campus`;
-    const propCode = `${orgCode}-MAIN`;
-    let defaultProp = await Property.findOne({ organisationId: org._id, code: propCode });
-    if (!defaultProp) {
-      defaultProp = await Property.create({
-        organisationId: org._id,
-        name: propName,
-        code: propCode,
-        propertyType: org.type === 'COMMERCIAL' ? 'COMMERCIAL' : org.type === 'COWORKING' ? 'COWORKING' : 'RESIDENTIAL',
-        description: `Primary property campus for ${org.name}`,
-        address: org.address || org.city || 'Main Campus',
-        city: org.city || 'Hyderabad',
-        state: org.state || 'Telangana',
-        country: org.country || 'India',
-        pincode: org.pincode || '500081',
-        propertyEmail: adminEmail,
-        propertyPhone: org.contactPhone || '',
-        emergencyContact: org.contactPhone || '',
-        managerName: contactName,
-        managerContact: org.contactPhone || '',
-        totalBuiltUpArea: 50000,
-        totalBuildings: 1,
-        totalFloors: 4,
-        operatingHours: '24/7',
-        createdBy: adminUser._id
-      });
-    }
-
-    // Link admin user's propertyId
-    adminUser.propertyId = defaultProp._id;
-    await adminUser.save();
-
-    // 4. Assign system role if Role collection has ORGANISATION_OWNER
+    // 3. Assign system role if Role collection has ORGANISATION_OWNER (no default property created)
     try {
       const Role = require('../models/Role');
       const UserRoleAssignment = require('../models/UserRoleAssignment');
@@ -276,7 +243,7 @@ const createOrganisation = async (req, res) => {
           userId: adminUser._id,
           roleId: orgRole._id,
           organisationId: org._id,
-          propertyIds: [defaultProp._id],
+          propertyIds: [],
           status: 'ACTIVE',
           assignedBy: req.user ? req.user._id : null
         });
@@ -291,8 +258,7 @@ const createOrganisation = async (req, res) => {
       recordId: org._id,
       newData: {
         organisation: org.toObject(),
-        adminEmail: adminUser.email,
-        propertyId: defaultProp._id
+        adminEmail: adminUser.email
       }
     });
 
@@ -304,11 +270,6 @@ const createOrganisation = async (req, res) => {
         name: `${adminUser.firstName} ${adminUser.lastName}`,
         primaryRole: adminUser.primaryRole,
         defaultPassword: passwordToSet
-      },
-      defaultProperty: {
-        _id: defaultProp._id,
-        name: defaultProp.name,
-        code: defaultProp.code
       }
     }, null, 201);
   } catch (error) {

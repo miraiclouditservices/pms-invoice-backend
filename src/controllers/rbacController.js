@@ -3,6 +3,53 @@ const Permission = require('../models/Permission');
 const UserRoleAssignment = require('../models/UserRoleAssignment');
 const User = require('../models/User');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
+const {
+  PERMISSION_ACTIONS,
+  MODULE_GROUPS,
+  ROLE_DEFAULT_PERMISSIONS,
+  getEffectivePermissionMap,
+} = require('../config/modulePermissions');
+
+const getModuleCatalog = async (req, res) => {
+  try {
+    const callerMap = getEffectivePermissionMap(req.user);
+
+    // Only expose modules & actions the current administrator is authorized to grant
+    const groups = MODULE_GROUPS.map((group) => ({
+      key: group.key,
+      title: group.title,
+      modules: group.modules
+        .map((mod) => {
+          const allowed = callerMap.get(mod.key);
+          if (!allowed || allowed.size === 0) return null;
+          const actions = mod.actions.filter((a) => allowed.has('manage') || allowed.has(a));
+          if (actions.length === 0) return null;
+          return { key: mod.key, label: mod.label, actions };
+        })
+        .filter(Boolean),
+    })).filter((g) => g.modules.length > 0);
+
+    const roleDefaults = {};
+    for (const [roleCode, entries] of Object.entries(ROLE_DEFAULT_PERMISSIONS)) {
+      roleDefaults[roleCode] = entries
+        .map((entry) => {
+          const allowed = callerMap.get(entry.module);
+          if (!allowed) return null;
+          const actions = entry.actions.filter((a) => allowed.has('manage') || allowed.has(a));
+          return actions.length > 0 ? { module: entry.module, actions } : null;
+        })
+        .filter(Boolean);
+    }
+
+    return sendSuccess(res, 'Module catalog fetched', {
+      actions: PERMISSION_ACTIONS,
+      groups,
+      roleDefaults,
+    });
+  } catch (error) {
+    return sendError(res, error.message, 500);
+  }
+};
 
 const listRoles = async (req, res) => {
   try {
@@ -80,5 +127,6 @@ module.exports = {
   createRole,
   listPermissions,
   listUserAssignments,
-  assignRoleToUser
+  assignRoleToUser,
+  getModuleCatalog,
 };

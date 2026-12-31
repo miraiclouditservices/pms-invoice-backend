@@ -4,6 +4,7 @@ const User = require('../models/User');
 const UserRoleAssignment = require('../models/UserRoleAssignment');
 const Role = require('../models/Role');
 const Permission = require('../models/Permission');
+const { getAuthorizedPropertyIds } = require('../utils/propertyScope');
 
 const authenticate = async (req, res, next) => {
   try {
@@ -34,7 +35,7 @@ const authenticate = async (req, res, next) => {
       populate: { path: 'permissions' }
     });
 
-    req.user = {
+    const userPayload = {
       _id: user._id,
       email: user.email,
       firstName: user.firstName,
@@ -44,8 +45,16 @@ const authenticate = async (req, res, next) => {
       primaryRole: user.primaryRole,
       organisationId: user.organisationId,
       propertyId: user.propertyId,
+      assignedPropertyIds: Array.isArray(user.assignedPropertyIds) ? user.assignedPropertyIds : [],
+      modulePermissions: Array.isArray(user.modulePermissions) ? user.modulePermissions : null,
       roleAssignments: assignments
     };
+
+    const allowedPropertyIds = getAuthorizedPropertyIds(userPayload);
+    userPayload.allowedPropertyIds = allowedPropertyIds;
+    userPayload.isPropertyLocked = Array.isArray(allowedPropertyIds) && allowedPropertyIds.length === 1;
+
+    req.user = userPayload;
 
     next();
   } catch (error) {

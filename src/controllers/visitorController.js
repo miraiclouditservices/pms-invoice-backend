@@ -7,6 +7,7 @@ const Floor = require('../models/Floor');
 const Unit = require('../models/Unit');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
 const { emitToOrganisation } = require('../sockets/socketManager');
+const { assertPropertyAccess } = require('../utils/propertyScope');
 const logger = require('../config/logger');
 
 // Generate distinct pass code
@@ -26,8 +27,11 @@ exports.listVisitors = async (req, res) => {
     const filter = { isDeleted: false };
     if (orgId) filter.organisationId = orgId;
 
-    if (req.query.propertyId) filter.propertyId = req.query.propertyId;
-    else if (req.currentPropertyId) filter.propertyId = req.currentPropertyId;
+    if (req.currentPropertyId) filter.propertyId = req.currentPropertyId;
+    else if (req.query.propertyId) filter.propertyId = req.query.propertyId;
+    else if (Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0) {
+      filter.propertyId = { $in: req.allowedPropertyIds };
+    }
 
     if (req.query.propertyType) filter.propertyType = req.query.propertyType;
     if (req.query.buildingId) filter.buildingId = req.query.buildingId;
@@ -69,8 +73,11 @@ exports.getVisitorAnalytics = async (req, res) => {
     const orgId = req.currentOrganisationId || req.user.organisationId;
     const filter = { isDeleted: false };
     if (orgId) filter.organisationId = orgId;
-    if (req.query.propertyId) filter.propertyId = req.query.propertyId;
-    else if (req.currentPropertyId) filter.propertyId = req.currentPropertyId;
+    if (req.currentPropertyId) filter.propertyId = req.currentPropertyId;
+    else if (req.query.propertyId) filter.propertyId = req.query.propertyId;
+    else if (Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0) {
+      filter.propertyId = { $in: req.allowedPropertyIds };
+    }
 
     const allVisitors = await Visitor.find(filter);
 
@@ -121,6 +128,7 @@ exports.getVisitorById = async (req, res) => {
     if (!visitor || visitor.isDeleted) {
       return sendError(res, 'Visitor pass not found', 404, 'NOT_FOUND');
     }
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     return sendSuccess(res, 'Visitor details retrieved', visitor);
   } catch (error) {
@@ -286,6 +294,7 @@ exports.approveVisitor = async (req, res) => {
   try {
     const visitor = await Visitor.findById(req.params.id);
     if (!visitor || visitor.isDeleted) return sendError(res, 'Visitor not found', 404);
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     visitor.hostApprovalStatus = 'APPROVED';
     visitor.approvalBy = req.user.firstName + ' ' + (req.user.lastName || '');
@@ -309,6 +318,7 @@ exports.rejectVisitor = async (req, res) => {
   try {
     const visitor = await Visitor.findById(req.params.id);
     if (!visitor || visitor.isDeleted) return sendError(res, 'Visitor not found', 404);
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     visitor.hostApprovalStatus = 'REJECTED';
     visitor.status = 'DENIED';
@@ -332,6 +342,7 @@ exports.checkInVisitor = async (req, res) => {
   try {
     const visitor = await Visitor.findById(req.params.id);
     if (!visitor || visitor.isDeleted) return sendError(res, 'Visitor not found', 404);
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     if (visitor.status === 'CHECKED_IN') {
       return sendError(res, 'Visitor is already checked in and inside the property', 400);
@@ -366,6 +377,7 @@ exports.checkOutVisitor = async (req, res) => {
   try {
     const visitor = await Visitor.findById(req.params.id);
     if (!visitor || visitor.isDeleted) return sendError(res, 'Visitor not found', 404);
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     visitor.status = 'CHECKED_OUT';
     visitor.checkOutTime = new Date();
@@ -399,6 +411,7 @@ exports.denyVisitorEntry = async (req, res) => {
   try {
     const visitor = await Visitor.findById(req.params.id);
     if (!visitor || visitor.isDeleted) return sendError(res, 'Visitor not found', 404);
+    if (!assertPropertyAccess(req, res, visitor.propertyId, sendError)) return;
 
     visitor.status = 'DENIED';
     visitor.gatePassStatus = 'REVOKED';

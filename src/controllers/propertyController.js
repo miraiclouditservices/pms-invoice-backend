@@ -13,6 +13,7 @@ const AMCContract = require('../models/AMCContract');
 const WorkOrder = require('../models/WorkOrder');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
 const { logAudit } = require('../middlewares/auditMiddleware');
+const { assertPropertyAccess } = require('../utils/propertyScope');
 
 // Role-Aware Organisation / Property Dashboard
 const getOrganisationDashboard = async (req, res) => {
@@ -76,7 +77,9 @@ const getOrganisationDashboard = async (req, res) => {
     const openWorkOrders = allWorkOrders.filter(w => ['ASSIGNED', 'IN_PROGRESS', 'OPEN'].includes(w.status)).length;
     const completedWorkOrders = allWorkOrders.filter(w => w.status === 'COMPLETED').length;
 
-    const totalProperties = await Property.countDocuments(baseFilter);
+    const totalProperties = Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0
+      ? await Property.countDocuments({ ...baseFilter, _id: { $in: req.allowedPropertyIds } })
+      : await Property.countDocuments(baseFilter);
     const totalBuildings = await Building.countDocuments(propFilter);
 
     // 7. Assemble Role-Specific Summary Cards
@@ -222,6 +225,9 @@ const listProperties = async (req, res) => {
     const orgId = req.currentOrganisationId || req.user.organisationId;
     const filter = { isDeleted: false };
     if (orgId) filter.organisationId = orgId;
+    if (Array.isArray(req.allowedPropertyIds) && req.allowedPropertyIds.length > 0) {
+      filter._id = { $in: req.allowedPropertyIds };
+    }
     if (req.query.propertyType) filter.propertyType = req.query.propertyType;
     if (req.query.search) {
       filter.$or = [
@@ -243,9 +249,13 @@ const listProperties = async (req, res) => {
 const getPropertyHierarchy = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!assertPropertyAccess(req, res, id, sendError)) return;
     const property = await Property.findById(id).populate('organisationId', 'name code type');
     if (!property || property.isDeleted) {
       return sendError(res, 'Property not found', 404, 'NOT_FOUND');
+    }
+    if (req.currentOrganisationId && property.organisationId?._id && String(property.organisationId._id) !== String(req.currentOrganisationId)) {
+      return sendError(res, 'Access Denied: Property belongs to another organisation.', 403, 'TENANT_VIOLATION');
     }
 
     const buildings = await Building.find({ propertyId: id, isDeleted: false });
@@ -290,9 +300,13 @@ const createProperty = async (req, res) => {
 
 const updateProperty = async (req, res) => {
   try {
+    if (!assertPropertyAccess(req, res, req.params.id, sendError)) return;
     const property = await Property.findById(req.params.id);
     if (!property || property.isDeleted) {
       return sendError(res, 'Property not found', 404, 'NOT_FOUND');
+    }
+    if (req.currentOrganisationId && String(property.organisationId) !== String(req.currentOrganisationId)) {
+      return sendError(res, 'Access Denied: Property belongs to another organisation.', 403, 'TENANT_VIOLATION');
     }
 
     const oldData = property.toObject();
@@ -315,9 +329,13 @@ const updateProperty = async (req, res) => {
 
 const getPropertyById = async (req, res) => {
   try {
+    if (!assertPropertyAccess(req, res, req.params.id, sendError)) return;
     const property = await Property.findOne({ _id: req.params.id, isDeleted: false })
       .populate('organisationId', 'name code type logo');
     if (!property) return sendError(res, 'Property not found', 404, 'NOT_FOUND');
+    if (req.currentOrganisationId && property.organisationId?._id && String(property.organisationId._id) !== String(req.currentOrganisationId)) {
+      return sendError(res, 'Access Denied: Property belongs to another organisation.', 403, 'TENANT_VIOLATION');
+    }
 
     const [buildings, floors, units] = await Promise.all([
       Building.find({ propertyId: property._id, isDeleted: false }),
@@ -350,6 +368,12 @@ const getPropertyById = async (req, res) => {
 
 const deleteProperty = async (req, res) => {
   try {
+    if (!assertPropertyAccess(req, res, req.params.id, sendError)) return;
+    const existing = await Property.findById(req.params.id);
+    if (!existing) return sendError(res, 'Property not found', 404, 'NOT_FOUND');
+    if (req.currentOrganisationId && String(existing.organisationId) !== String(req.currentOrganisationId)) {
+      return sendError(res, 'Access Denied: Property belongs to another organisation.', 403, 'TENANT_VIOLATION');
+    }
     const property = await Property.findByIdAndUpdate(
       req.params.id,
       { isDeleted: true, status: 'ARCHIVED', updatedBy: req.user._id },

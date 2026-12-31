@@ -5,6 +5,7 @@ const UserRoleAssignment = require('../models/UserRoleAssignment');
 const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require('../utils/tokenUtil');
 const { sendSuccess, sendError } = require('../utils/responseFormatter');
 const { logAudit } = require('../middlewares/auditMiddleware');
+const { getAuthorizedPropertyIds } = require('../utils/propertyScope');
 
 const register = async (req, res) => {
   try {
@@ -79,12 +80,26 @@ const login = async (req, res) => {
     user.lastLogin = new Date();
     await user.save();
 
-    // Fetch Organisation and Properties for context
+    // Fetch Organisation and strictly authorized Properties for context
     let organisation = null;
     let properties = [];
+    const assignments = await UserRoleAssignment.find({ userId: user._id, status: 'ACTIVE' }).select('propertyIds status');
+    const allowedPropertyIds = getAuthorizedPropertyIds({
+      isPlatformAdmin: user.isPlatformAdmin,
+      primaryRole: user.primaryRole,
+      propertyId: user.propertyId,
+      assignedPropertyIds: user.assignedPropertyIds,
+      roleAssignments: assignments,
+    });
+    const isPropertyLocked = Array.isArray(allowedPropertyIds) && allowedPropertyIds.length === 1;
+
     if (user.organisationId) {
       organisation = await Organisation.findById(user.organisationId);
-      properties = await Property.find({ organisationId: user.organisationId, isDeleted: false });
+      const propQuery = { organisationId: user.organisationId, isDeleted: false };
+      if (Array.isArray(allowedPropertyIds) && allowedPropertyIds.length > 0) {
+        propQuery._id = { $in: allowedPropertyIds };
+      }
+      properties = await Property.find(propQuery);
     } else if (user.isPlatformAdmin) {
       properties = await Property.find({ isDeleted: false }).limit(20);
     }
@@ -124,7 +139,10 @@ const login = async (req, res) => {
         primaryRole: user.primaryRole,
         isPlatformAdmin: user.isPlatformAdmin,
         organisationId: user.organisationId,
-        propertyId: user.propertyId
+        propertyId: user.propertyId || (isPropertyLocked ? allowedPropertyIds[0] : null),
+        assignedPropertyIds: Array.isArray(allowedPropertyIds) ? allowedPropertyIds : [],
+        isPropertyLocked,
+        modulePermissions: Array.isArray(user.modulePermissions) ? user.modulePermissions : null
       },
       organisation,
       properties,
@@ -182,9 +200,23 @@ const getMe = async (req, res) => {
     let organisation = null;
     let properties = [];
 
+    const assignments = await UserRoleAssignment.find({ userId: user._id, status: 'ACTIVE' }).select('propertyIds status');
+    const allowedPropertyIds = getAuthorizedPropertyIds({
+      isPlatformAdmin: user.isPlatformAdmin,
+      primaryRole: user.primaryRole,
+      propertyId: user.propertyId,
+      assignedPropertyIds: user.assignedPropertyIds,
+      roleAssignments: assignments,
+    });
+    const isPropertyLocked = Array.isArray(allowedPropertyIds) && allowedPropertyIds.length === 1;
+
     if (user.organisationId) {
       organisation = await Organisation.findById(user.organisationId);
-      properties = await Property.find({ organisationId: user.organisationId, isDeleted: false });
+      const propQuery = { organisationId: user.organisationId, isDeleted: false };
+      if (Array.isArray(allowedPropertyIds) && allowedPropertyIds.length > 0) {
+        propQuery._id = { $in: allowedPropertyIds };
+      }
+      properties = await Property.find(propQuery);
     } else if (user.isPlatformAdmin) {
       properties = await Property.find({ isDeleted: false });
     }
@@ -201,7 +233,10 @@ const getMe = async (req, res) => {
         primaryRole: user.primaryRole,
         isPlatformAdmin: user.isPlatformAdmin,
         organisationId: user.organisationId,
-        propertyId: user.propertyId
+        propertyId: user.propertyId || (isPropertyLocked ? allowedPropertyIds[0] : null),
+        assignedPropertyIds: Array.isArray(allowedPropertyIds) ? allowedPropertyIds : [],
+        isPropertyLocked,
+        modulePermissions: Array.isArray(user.modulePermissions) ? user.modulePermissions : null
       },
       organisation,
       properties

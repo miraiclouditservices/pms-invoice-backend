@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema({
   isPlatformAdmin: { type: Boolean, default: false },
   organisationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organisation', index: true, default: null },
   propertyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Property', default: null },
+  assignedPropertyIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Property' }],
   
   // Quick primary role code for UI display & fast routing (full permissions resolved via assignments)
   primaryRole: { 
@@ -32,6 +33,18 @@ const userSchema = new mongoose.Schema({
       'TAX_INVOICE_USER'
     ], 
     default: 'VIEWER' 
+  },
+
+  // Optional explicit module-level permissions configured at user creation / edit
+  modulePermissions: {
+    type: [
+      {
+        _id: false,
+        module: { type: String, required: true, trim: true },
+        actions: [{ type: String, enum: ['view', 'create', 'edit', 'delete', 'manage'] }],
+      },
+    ],
+    default: undefined,
   },
 
   status: { type: String, enum: ['ACTIVE', 'INACTIVE', 'SUSPENDED'], default: 'ACTIVE' },
